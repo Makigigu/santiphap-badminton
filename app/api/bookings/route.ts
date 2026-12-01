@@ -25,7 +25,7 @@ export async function GET(request: Request) {
         where: {
           OR: [
             { date: { gte: startOfToday, lte: endOfToday } },
-            { status: { in: ['PAID_VERIFY', 'PENDING'] } }
+            { status: { in: ['PAID_VERIFY', 'PENDING', 'PAY_AT_COURT'] } }
           ]
         },
         select: {
@@ -120,7 +120,7 @@ export async function GET(request: Request) {
 // 2. PATCH: แก้ไขสถานะ (รองรับทั้งรายการเดี่ยว id และรายการแบบกลุ่ม ids เพื่อความรวดเร็ว)
 export async function PATCH(request: Request) {
   try {
-    const { id, ids, status, date, startTime, courtId, slipUrl } = await request.json();
+    const { id, ids, status, date, startTime, courtId, slipUrl, price, customerName, phoneNumber } = await request.json();
     
     // ตรวจสอบว่ามี ID หรือ IDs หรือไม่
     if (!id && (!Array.isArray(ids) || ids.length === 0)) {
@@ -131,7 +131,10 @@ export async function PATCH(request: Request) {
     if (date) dataToUpdate.date = new Date(date);
     if (startTime) dataToUpdate.startTime = startTime;
     if (courtId) dataToUpdate.courtId = parseInt(courtId);
-    if (slipUrl) dataToUpdate.slipUrl = slipUrl; 
+    if (slipUrl) dataToUpdate.slipUrl = slipUrl;
+    if (price !== undefined) dataToUpdate.price = Number(price);
+    if (customerName !== undefined) dataToUpdate.customerName = customerName;
+    if (phoneNumber !== undefined) dataToUpdate.phoneNumber = phoneNumber;
 
     // อัปเดตแบบกลุ่มรวดเดียว (Batch Update) ลดจำนวนรอบการยิง Database
     if (Array.isArray(ids) && ids.length > 0) {
@@ -158,7 +161,8 @@ export async function PATCH(request: Request) {
 export async function POST(request: Request) {
   try {
     const body = await request.json();
-    const { customerName, phoneNumber, date, slipUrl } = body;
+    const { customerName, date, slipUrl } = body;
+    const phoneNumber = body.phoneNumber && String(body.phoneNumber).trim() ? String(body.phoneNumber).trim() : '-';
 
     // รองรับทั้งแบบส่ง Array ของ slots (Batch จองหลายช่วงเวลาพร้อมกัน) และแบบเดิม (Single slot)
     type SlotItem = {
@@ -285,7 +289,11 @@ export async function POST(request: Request) {
           contents: [
             {
               type: "text",
-              text: "รายการจองใหม่! 🏸",
+              text: body.status === 'PAY_AT_COURT'
+                ? "จองล็อกคอร์ท (จ่ายหน้าสนาม)"
+                : body.status === 'APPROVED'
+                  ? "รายการจองใหม่ (อนุมัติแล้ว)"
+                  : "รายการจองใหม่!",
               weight: "bold",
               size: "xl",
               color: "#1DB446"

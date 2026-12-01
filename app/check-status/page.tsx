@@ -72,23 +72,27 @@ export default function CheckStatusPage() {
                     const s = (b.status || '').toUpperCase();
                     const isApproved = s === 'APPROVED' || s === 'COMPLETED';
                     const isPaidVerify = s === 'PAID_VERIFY';
+                    const isPayAtCourt = s === 'PAY_AT_COURT';
                     const isRejected = s === 'REJECTED';
                     const isCancelled = s === 'CANCELLED';
 
                     const borderBarColor = isApproved ? 'bg-green-500' :
                                            isPaidVerify ? 'bg-blue-500' :
+                                           isPayAtCourt ? 'bg-purple-500' :
                                            isRejected ? 'bg-red-500' :
                                            isCancelled ? 'bg-slate-300' :
                                            'bg-orange-500';
 
                     const badgeStyle = isApproved ? 'bg-green-50 text-green-700 border-green-200' :
                                        isPaidVerify ? 'bg-blue-50 text-blue-700 border-blue-200' :
+                                       isPayAtCourt ? 'bg-purple-50 text-purple-700 border-purple-200' :
                                        isRejected ? 'bg-red-50 text-red-700 border-red-200' :
                                        isCancelled ? 'bg-slate-50 text-slate-500 border-slate-200' :
                                        'bg-orange-50 text-orange-700 border-orange-200';
 
                     const statusText = isApproved ? 'จองสำเร็จ ✅' :
                                        isPaidVerify ? 'รอตรวจสอบสลิป ⏳' :
+                                       isPayAtCourt ? 'ล็อกคอร์ท (จ่ายหน้าสนาม)' :
                                        isRejected ? 'ถูกปฏิเสธ ❌' :
                                        isCancelled ? 'ยกเลิก' :
                                        'รอชำระเงิน';

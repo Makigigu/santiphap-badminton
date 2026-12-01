@@ -90,7 +90,7 @@ export default function HistoryPage() {
         const status = item.status.toUpperCase();
 
         if (filter === 'all') return true;
-        if (filter === 'active') return ['PENDING', 'PAID_VERIFY', 'APPROVED'].includes(status) && !isPastDate;
+        if (filter === 'active') return ['PENDING', 'PAY_AT_COURT', 'PAID_VERIFY', 'APPROVED'].includes(status) && !isPastDate;
         if (filter === 'history') {
              const isEnded = ['COMPLETED', 'REJECTED', 'CANCELLED'].includes(status);
              return isEnded || isPastDate;
@@ -139,6 +139,7 @@ export default function HistoryPage() {
   const getStatusBadge = (status: string) => {
     switch (status.toUpperCase()) {
       case 'PENDING': return <span className="bg-red-100 text-red-600 px-3 py-1 rounded-full text-xs font-bold border border-red-200 flex items-center gap-1">💰 รอชำระเงิน</span>;
+      case 'PAY_AT_COURT': return <span className="bg-purple-100 text-purple-700 px-3 py-1 rounded-full text-xs font-bold border border-purple-200 flex items-center gap-1">ล็อกคอร์ท (จ่ายหน้าสนาม)</span>;
       case 'PAID_VERIFY': return <span className="bg-yellow-100 text-yellow-700 px-3 py-1 rounded-full text-xs font-bold border border-yellow-200 flex items-center gap-1">⏳ รอตรวจสอบสลิป</span>;
       case 'APPROVED': return <span className="bg-green-100 text-green-700 px-3 py-1 rounded-full text-xs font-bold border border-green-200 flex items-center gap-1">✅ จองสำเร็จ</span>;
       case 'REJECTED': return <span className="bg-slate-100 text-slate-500 px-3 py-1 rounded-full text-xs font-bold border border-slate-200 flex items-center gap-1">❌ ปฏิเสธ</span>;
@@ -151,6 +152,7 @@ export default function HistoryPage() {
       switch (status.toUpperCase()) {
           case 'APPROVED': return 'bg-green-500';
           case 'PAID_VERIFY': return 'bg-yellow-400';
+          case 'PAY_AT_COURT': return 'bg-purple-500';
           case 'PENDING': return 'bg-red-500';
           default: return 'bg-slate-300';
       }

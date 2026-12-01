@@ -171,8 +171,8 @@ export default function DashboardPage() {
 
   // --- Logic Grouping (หัวใจสำคัญของการรวมยอด) ---
   const groupedPendingBookings = useMemo(() => {
-      // 1. กรองเฉพาะรายการที่ต้องตรวจ (PAID_VERIFY หรือ PENDING)
-      const rawPending = bookings.filter(b => b.status === 'PAID_VERIFY' || b.status === 'PENDING');
+      // 1. กรองเฉพาะรายการที่ต้องตรวจ (PAID_VERIFY, PENDING หรือ PAY_AT_COURT)
+      const rawPending = bookings.filter(b => b.status === 'PAID_VERIFY' || b.status === 'PENDING' || b.status === 'PAY_AT_COURT');
       
       const groups: { [key: string]: GroupedBooking } = {};
 
@@ -528,6 +528,10 @@ export default function DashboardPage() {
                                                 <span className="w-2 h-2 bg-yellow-500 rounded-full animate-pulse"></span>
                                                 รอตรวจ ({group.ids.length})
                                             </span>
+                                        ) : group.status === 'PAY_AT_COURT' ? (
+                                            <span className="bg-purple-100 text-purple-700 px-2 py-1 rounded text-xs font-bold border border-purple-200 inline-flex items-center gap-1">
+                                                ล็อกคอร์ท ({group.ids.length})
+                                            </span>
                                         ) : (
                                             <span className="bg-red-100 text-red-600 px-2 py-1 rounded text-xs font-bold border border-red-200">
                                                 รอโอน ({group.ids.length})
@@ -545,9 +549,9 @@ export default function DashboardPage() {
                                         ) : <span className="text-slate-300 text-xs">-</span>}
                                     </td>
                                     <td className="p-4 text-center flex justify-center gap-2">
-                                        {group.status === 'PAID_VERIFY' && (
+                                        {(group.status === 'PAID_VERIFY' || group.status === 'PAY_AT_COURT') && (
                                             <button onClick={() => updateGroupStatus(group.ids, 'APPROVED')} className="bg-green-600 text-white px-3 py-1.5 rounded text-xs hover:bg-green-700 transition shadow-sm font-bold">
-                                                อนุมัติทั้งหมด
+                                                {group.status === 'PAY_AT_COURT' ? 'รับเงิน/อนุมัติ' : 'อนุมัติทั้งหมด'}
                                             </button>
                                         )}
                                         <button onClick={() => updateGroupStatus(group.ids, 'REJECTED')} className="bg-white text-red-500 px-3 py-1.5 rounded text-xs border border-red-200 hover:bg-red-50 transition">
@@ -587,6 +591,10 @@ export default function DashboardPage() {
                                 else if (status === 'paid_verify') {
                                     style = "bg-yellow-100 text-yellow-700 border-yellow-200 ring-1 ring-yellow-300";
                                     text = "รอตรวจ";
+                                }
+                                else if (status === 'pay_at_court') {
+                                    style = "bg-purple-100 text-purple-700 border-purple-200 ring-1 ring-purple-300";
+                                    text = "ล็อกคอร์ท";
                                 }
                                 else if (status === 'maintenance') { 
                                     style = "bg-gray-100 text-gray-400 border-gray-200";
