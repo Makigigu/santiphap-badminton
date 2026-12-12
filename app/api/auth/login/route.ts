@@ -55,6 +55,10 @@ export async function POST(request: Request) {
       message: 'เข้าสู่ระบบสำเร็จ',
     });
 
+    const isHttps =
+      request.headers.get('x-forwarded-proto') === 'https' ||
+      request.url.startsWith('https://');
+
     response.cookies.set({
       name: ADMIN_COOKIE_NAME,
       value: token,
@@ -62,7 +66,7 @@ export async function POST(request: Request) {
       maxAge: 86400, // 1 วัน
       httpOnly: true,
       sameSite: 'lax',
-      secure: process.env.NODE_ENV === 'production',
+      secure: isHttps,
     });
 
     return response;
