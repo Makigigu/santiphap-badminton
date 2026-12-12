@@ -86,6 +86,55 @@ export default function ProfileSettingsPage() {
     }
   };
 
+  const compressImageToBlob = (file: File, maxBytes = 42 * 1024): Promise<File> => {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.readAsDataURL(file);
+      reader.onload = (event) => {
+        const img = document.createElement('img');
+        img.src = event.target?.result as string;
+        img.onload = async () => {
+          const canvas = document.createElement('canvas');
+          const ctx = canvas.getContext('2d');
+          let width = img.width;
+          let height = img.height;
+          const MAX_DIM = 800;
+          if (width > MAX_DIM || height > MAX_DIM) {
+            const ratio = Math.min(MAX_DIM / width, MAX_DIM / height);
+            width = Math.round(width * ratio);
+            height = Math.round(height * ratio);
+          }
+
+          let scale = 1;
+          let quality = 0.72;
+          let blob: Blob | null = null;
+
+          for (let attempt = 0; attempt < 6; attempt++) {
+            canvas.width = Math.max(120, Math.round(width * scale));
+            canvas.height = Math.max(120, Math.round(height * scale));
+            ctx?.clearRect(0, 0, canvas.width, canvas.height);
+            ctx?.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+            blob = await new Promise<Blob | null>((resBlob) =>
+              canvas.toBlob(resBlob, 'image/jpeg', quality)
+            );
+            if (blob && blob.size <= maxBytes) break;
+            quality = Math.max(0.35, quality - 0.1);
+            scale *= 0.8;
+          }
+
+          if (!blob) {
+            reject(new Error('ไม่สามารถย่อขนาดรูปภาพได้'));
+            return;
+          }
+          resolve(new File([blob], file.name.replace(/\.[^.]+$/, '.jpg'), { type: 'image/jpeg' }));
+        };
+        img.onerror = reject;
+      };
+      reader.onerror = reject;
+    });
+  };
+
   const handleFileUpload = async (field: keyof ProfileData, file: File) => {
     if (!file.type.startsWith('image/')) {
       return alert('กรุณาเลือกไฟล์รูปภาพเท่านั้น (JPG, PNG, WEBP, GIF)');
@@ -97,15 +146,27 @@ export default function ProfileSettingsPage() {
 
     setUploadingField(field);
     try {
-      const formData = new FormData();
-      formData.append('file', file);
+      const uploadFile = async (targetFile: File) => {
+        const formData = new FormData();
+        formData.append('file', targetFile);
+        const res = await fetch('/api/upload', {
+          method: 'POST',
+          body: formData,
+        });
+        const data = await res.json();
+        return { res, data };
+      };
 
-      const res = await fetch('/api/upload', {
-        method: 'POST',
-        body: formData,
-      });
+      let { res, data } = await uploadFile(file);
 
-      const data = await res.json();
+      // หากโฮสต์เป็น Read-only (เช่น Vercel) ให้ย่อรูปอัตโนมัติแล้วลองอัปโหลดซ้ำอีกครั้ง
+      if (res.status === 422 && data.code === 'READONLY_FS_SIZE_LIMIT') {
+        const compressed = await compressImageToBlob(file);
+        const retry = await uploadFile(compressed);
+        res = retry.res;
+        data = retry.data;
+      }
+
       if (res.ok && data.success && data.url) {
         setForm((prev) => ({
           ...prev,

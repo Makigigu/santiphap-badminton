@@ -4,7 +4,7 @@ import { prisma } from '@/lib/prisma';
 export const dynamic = 'force-dynamic';
 
 const DEFAULT_CONTACT = {
-  phoneNumber: '064-038-8696',
+  phoneNumber: process.env.NEXT_PUBLIC_CONTACT_PHONE || '0xx-xxx-xxxx',
   openTime: '08:00 - 22:00 น.',
   lineId: '@SantiphapBad',
   lineUrl: 'https://line.me/R/ti/p/@915avwsq',

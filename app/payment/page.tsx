@@ -55,11 +55,12 @@ function PaymentContent() {
   const [isExpired, setIsExpired] = useState(false);
 
   // ข้อมูลพร้อมเพย์ (Dynamic PromptPay จาก Database ผ่าน API)
-  const [promptPayId, setPromptPayId] = useState<string>(process.env.NEXT_PUBLIC_PROMPTPAY_ID || '0640388696');
-  const [promptPayName, setPromptPayName] = useState<string>(process.env.NEXT_PUBLIC_PROMPTPAY_NAME || 'นายมงคลชัย ต๊อดแก้ว');
-  const [promptPayBank, setPromptPayBank] = useState<string>(process.env.NEXT_PUBLIC_PROMPTPAY_BANK || 'ธนาคารกรุงไทย');
+  const [promptPayId, setPromptPayId] = useState<string>(process.env.NEXT_PUBLIC_PROMPTPAY_ID || '');
+  const [promptPayName, setPromptPayName] = useState<string>(process.env.NEXT_PUBLIC_PROMPTPAY_NAME || '');
+  const [promptPayBank, setPromptPayBank] = useState<string>(process.env.NEXT_PUBLIC_PROMPTPAY_BANK || '');
   const [qrCodeUrl, setQrCodeUrl] = useState<string>('');
   const [qrLoading, setQrLoading] = useState<boolean>(true);
+  const [paymentLoaded, setPaymentLoaded] = useState<boolean>(false);
   const [copied, setCopied] = useState<boolean>(false);
 
   // ดึงข้อมูลบัญชีพร้อมเพย์ล่าสุดจาก Database
@@ -75,6 +76,8 @@ function PaymentContent() {
         }
       } catch (err) {
         console.error('Error fetching payment setting:', err);
+      } finally {
+        setPaymentLoaded(true);
       }
     }
     loadPaymentSettings();
@@ -104,10 +107,10 @@ function PaymentContent() {
         console.error('PromptPay payload error:', err);
         setQrLoading(false);
       }
-    } else {
+    } else if (paymentLoaded) {
       setQrLoading(false);
     }
-  }, [price, promptPayId]);
+  }, [price, promptPayId, paymentLoaded]);
 
   const handleCopy = () => {
     navigator.clipboard.writeText(promptPayId);
@@ -127,39 +130,40 @@ function PaymentContent() {
     ? `${promptPayId.slice(0, 3)}-${promptPayId.slice(3, 6)}-${promptPayId.slice(6)}`
     : promptPayId;
 
-  // 1. โหลดข้อมูลการจอง
+  // 1. โหลดข้อมูลการจอง + จัดการเวลานับถอยหลังสำหรับรายการนั้นๆ
   useEffect(() => {
     const data = localStorage.getItem('tempBooking');
-    if (data) {
-      setBookingData(JSON.parse(data));
-    } else {
-      // ถ้าไม่มีข้อมูล ให้กลับไปหน้าแรก
+    if (!data) {
       router.push('/');
+      return;
     }
-  }, [router]);
 
-  // 2. จัดการเวลานับถอยหลังเมื่อโหลดหน้าเว็บ
-  useEffect(() => {
+    const parsed = JSON.parse(data);
+    setBookingData(parsed);
+
+    const bookingKey = Array.isArray(parsed.bookingIds)
+      ? parsed.bookingIds.join(',')
+      : String(parsed.id || '');
+    const storedKey = localStorage.getItem('paymentExpireBookingKey');
     let expireTime = localStorage.getItem('paymentExpireTime');
 
-    if (!expireTime) {
-      // ถ้ายังไม่มีเวลาหมดอายุ ให้สร้างใหม่ (ปัจจุบัน + 30 นาที)
+    if (!expireTime || storedKey !== bookingKey) {
       const newExpireTime = Date.now() + 30 * 60 * 1000;
       localStorage.setItem('paymentExpireTime', newExpireTime.toString());
+      localStorage.setItem('paymentExpireBookingKey', bookingKey);
       expireTime = newExpireTime.toString();
     }
 
-    // คำนวณเวลาที่เหลือ
-    const remainingTime = Math.floor((parseInt(expireTime) - Date.now()) / 1000);
+    const remainingTime = Math.floor((parseInt(expireTime, 10) - Date.now()) / 1000);
 
     if (remainingTime <= 0) {
       setTimeLeft(0);
-      handleAutoCancel(); // ถ้าหมดเวลาตั้งแต่เปิดหน้ามา ให้ยกเลิกเลย
+      handleAutoCancel();
     } else {
       setTimeLeft(remainingTime);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [router]);
 
   // 3. ฟังก์ชันนับถอยหลังทุกๆ 1 วินาที
   useEffect(() => {
@@ -189,15 +193,15 @@ function PaymentContent() {
     if (tempBookingStr) {
       const tempBooking = JSON.parse(tempBookingStr);
       try {
-        // ยิง API ไปยกเลิกทุกคิวที่จองไว้
-        if (tempBooking.bookingIds) {
-          await Promise.all(tempBooking.bookingIds.map((id: number) =>
-            fetch('/api/bookings', {
-              method: 'PATCH',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ id: id, status: 'CANCELLED' })
-            })
-          ));
+        if (Array.isArray(tempBooking.bookingIds) && tempBooking.bookingIds.length > 0) {
+          await fetch('/api/bookings/payment', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'cancel_expired',
+              ids: tempBooking.bookingIds,
+            }),
+          });
         }
       } catch (error) {
         console.error("Auto cancel error:", error);
@@ -207,6 +211,7 @@ function PaymentContent() {
     // ล้างข้อมูลทิ้งและเด้งกลับหน้าแรก
     localStorage.removeItem('tempBooking');
     localStorage.removeItem('paymentExpireTime');
+    localStorage.removeItem('paymentExpireBookingKey');
     alert("หมดเวลาชำระเงิน รายการจองของคุณถูกยกเลิกโดยอัตโนมัติ เนื่องจากไม่ได้รับการยืนยันภายใน 30 นาที");
     router.push('/');
   };
@@ -243,38 +248,40 @@ function PaymentContent() {
       return;
     }
 
-    if (!bookingData || !bookingData.bookingIds) {
+    if (!bookingData || !Array.isArray(bookingData.bookingIds) || bookingData.bookingIds.length === 0) {
       alert("ไม่พบข้อมูลการจอง กรุณาทำรายการใหม่");
-      router.push('/bookings');
+      router.push('/booking');
       return;
     }
 
     setIsUploading(true);
 
     try {
-      // ใช้ PATCH เพื่ออัปเดตสลิปใส่ Booking เดิม
-      const updatePromises = bookingData.bookingIds.map((id: number) =>
-        fetch('/api/bookings', {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            id: id,
-            slipUrl: slipImage,
-            status: 'PAID_VERIFY' // เปลี่ยนสถานะเป็น "รอตรวจสอบ"
-          })
-        })
-      );
+      const res = await fetch('/api/bookings/payment', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'submit_slip',
+          ids: bookingData.bookingIds,
+          slipUrl: slipImage,
+        }),
+      });
 
-      await Promise.all(updatePromises);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        alert(data.error || "ไม่สามารถบันทึกหลักฐานการโอนเงินได้ กรุณาลองใหม่อีกครั้ง");
+        return;
+      }
 
       // ไปหน้า Success และล้างเวลาทิ้ง
       localStorage.removeItem('tempBooking');
-      localStorage.removeItem('paymentExpireTime'); // ล้างเวลาทิ้ง
+      localStorage.removeItem('paymentExpireTime');
+      localStorage.removeItem('paymentExpireBookingKey');
       router.push('/success');
 
     } catch (error) {
       console.error(error);
-      alert("เกิดข้อผิดพลาดในการส่งข้อมูล");
+      alert("เกิดข้อผิดพลาดในการเชื่อมต่อเซิร์ฟเวอร์");
     } finally {
       setIsUploading(false);
     }
@@ -381,9 +388,9 @@ function PaymentContent() {
               {/* รายละเอียดบัญชี & ปุ่มคัดลอกเบอร์ */}
               <div className="mt-5 text-center w-full max-w-sm">
                 <span className="inline-block bg-blue-50 text-blue-700 text-xs font-extrabold px-3 py-1 rounded-full border border-blue-200 mb-2">
-                  {promptPayBank}
+                  {promptPayBank || 'กำลังโหลด...'}
                 </span>
-                <p className="text-slate-800 font-extrabold text-lg">{promptPayName}</p>
+                <p className="text-slate-800 font-extrabold text-lg">{promptPayName || '-'}</p>
                 <p className="text-xs text-slate-400 mt-0.5">หมายเลขพร้อมเพย์</p>
 
                 <div
@@ -392,7 +399,7 @@ function PaymentContent() {
                   title="คลิกเพื่อคัดลอกหมายเลขพร้อมเพย์"
                 >
                   <span className="text-slate-800 font-mono font-extrabold tracking-widest text-base">
-                    {formattedPromptPayId}
+                    {formattedPromptPayId || '-'}
                   </span>
                   <span className="text-xs bg-white text-blue-600 font-bold px-2.5 py-1 rounded-lg shadow-sm group-hover:bg-blue-600 group-hover:text-white transition">
                     {copied ? '✓ คัดลอกแล้ว!' : 'คลิกเพื่อคัดลอก'}

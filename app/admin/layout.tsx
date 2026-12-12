@@ -31,7 +31,6 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     } catch (e) {
       console.error(e);
     }
-    document.cookie = "admin_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT";
     router.push('/login');
     router.refresh();
   };

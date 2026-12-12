@@ -1,7 +1,5 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { startOfMonth, endOfMonth, startOfYear, endOfYear, getDaysInMonth, format } from 'date-fns';
-import { th } from 'date-fns/locale';
 
 export const dynamic = 'force-dynamic';
 
@@ -9,6 +7,21 @@ const THAI_MONTH_NAMES = [
   'ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.',
   'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'
 ];
+
+function getBangkokNowParts() {
+  const bkk = new Date(Date.now() + 7 * 60 * 60 * 1000);
+  return {
+    year: bkk.getUTCFullYear(),
+    month: bkk.getUTCMonth(),
+  };
+}
+
+function getUtcMonthBounds(year: number, monthIndex: number) {
+  const startDate = new Date(Date.UTC(year, monthIndex, 1, 0, 0, 0, 0));
+  const endDate = new Date(Date.UTC(year, monthIndex + 1, 0, 23, 59, 59, 999));
+  const daysCount = new Date(Date.UTC(year, monthIndex + 1, 0)).getUTCDate();
+  return { startDate, endDate, daysCount };
+}
 
 export async function GET(request: Request) {
   try {
@@ -18,20 +31,18 @@ export async function GET(request: Request) {
     const yearParam = searchParams.get('year');
     const monthParam = searchParams.get('month');
 
+    const bkkNow = getBangkokNowParts();
+
     // 1. โหมดกราฟรายได้ (Chart Analytics Mode)
     if (period) {
-      const now = new Date();
-      const targetYear = yearParam ? parseInt(yearParam) : now.getFullYear();
-      const targetMonth = monthParam !== null ? parseInt(monthParam) : now.getMonth(); // 0-indexed
+      const targetYear = yearParam ? parseInt(yearParam, 10) : bkkNow.year;
+      const targetMonth = monthParam !== null ? parseInt(monthParam, 10) : bkkNow.month; // 0-indexed
 
       const validStatuses = ['APPROVED', 'COMPLETED', 'approved', 'completed'];
 
       // 1.1 รายวัน (Daily): แสดงรายได้ทุกวันในเดือนที่เลือก
       if (period === 'daily') {
-        const targetDate = new Date(targetYear, targetMonth, 1);
-        const startDate = startOfMonth(targetDate);
-        const endDate = endOfMonth(targetDate);
-        const daysCount = getDaysInMonth(targetDate);
+        const { startDate, endDate, daysCount } = getUtcMonthBounds(targetYear, targetMonth);
 
         const bookings = await prisma.booking.findMany({
           where: {
@@ -41,14 +52,13 @@ export async function GET(request: Request) {
           select: { date: true, price: true }
         });
 
-        // สรุปยอดตามวัน
         const dayMap: { [key: number]: { revenue: number, count: number } } = {};
         for (let i = 1; i <= daysCount; i++) {
           dayMap[i] = { revenue: 0, count: 0 };
         }
 
         bookings.forEach(b => {
-          const d = new Date(b.date).getDate();
+          const d = new Date(b.date).getUTCDate();
           if (dayMap[d]) {
             dayMap[d].revenue += b.price;
             dayMap[d].count += 1;
@@ -56,7 +66,7 @@ export async function GET(request: Request) {
         });
 
         const data = Object.keys(dayMap).map(dayStr => {
-          const dayNum = parseInt(dayStr);
+          const dayNum = parseInt(dayStr, 10);
           return {
             name: `${dayNum}`,
             label: `${dayNum} ${THAI_MONTH_NAMES[targetMonth]}`,
@@ -83,9 +93,8 @@ export async function GET(request: Request) {
 
       // 1.2 รายเดือน (Monthly): แสดงรายได้ 12 เดือนของปีที่เลือก
       if (period === 'monthly') {
-        const targetDate = new Date(targetYear, 0, 1);
-        const startDate = startOfYear(targetDate);
-        const endDate = endOfYear(targetDate);
+        const startDate = new Date(Date.UTC(targetYear, 0, 1, 0, 0, 0, 0));
+        const endDate = new Date(Date.UTC(targetYear, 11, 31, 23, 59, 59, 999));
 
         const bookings = await prisma.booking.findMany({
           where: {
@@ -101,7 +110,7 @@ export async function GET(request: Request) {
         }
 
         bookings.forEach(b => {
-          const m = new Date(b.date).getMonth();
+          const m = new Date(b.date).getUTCMonth();
           if (monthMap[m]) {
             monthMap[m].revenue += b.price;
             monthMap[m].count += 1;
@@ -109,7 +118,7 @@ export async function GET(request: Request) {
         });
 
         const data = Object.keys(monthMap).map(mStr => {
-          const mNum = parseInt(mStr);
+          const mNum = parseInt(mStr, 10);
           return {
             name: THAI_MONTH_NAMES[mNum],
             label: `${THAI_MONTH_NAMES[mNum]} ${targetYear + 543}`,
@@ -137,9 +146,12 @@ export async function GET(request: Request) {
       if (period === 'yearly') {
         const startYearNum = targetYear - 2;
         const endYearNum = targetYear + 2;
+        const startDate = new Date(Date.UTC(startYearNum, 0, 1, 0, 0, 0, 0));
+        const endDate = new Date(Date.UTC(endYearNum, 11, 31, 23, 59, 59, 999));
 
         const bookings = await prisma.booking.findMany({
           where: {
+            date: { gte: startDate, lte: endDate },
             status: { in: validStatuses }
           },
           select: { date: true, price: true }
@@ -151,7 +163,7 @@ export async function GET(request: Request) {
         }
 
         bookings.forEach(b => {
-          const y = new Date(b.date).getFullYear();
+          const y = new Date(b.date).getUTCFullYear();
           if (yearMap[y] !== undefined) {
             yearMap[y].revenue += b.price;
             yearMap[y].count += 1;
@@ -159,7 +171,7 @@ export async function GET(request: Request) {
         });
 
         const data = Object.keys(yearMap).map(yStr => {
-          const yNum = parseInt(yStr);
+          const yNum = parseInt(yStr, 10);
           return {
             name: `${yNum + 543}`,
             label: `ปี พ.ศ. ${yNum + 543}`,
@@ -180,10 +192,17 @@ export async function GET(request: Request) {
       }
     }
 
-    // 2. โหมดเดิม (Backward Compatibility สำหรับหน้ารายงานประจำเดือน Report)
-    const targetDate = dateParam ? new Date(dateParam) : new Date();
-    const startDate = startOfMonth(targetDate);
-    const endDate = endOfMonth(targetDate);
+    // 2. โหมดรายงานประจำเดือน (Report)
+    let reportYear = bkkNow.year;
+    let reportMonth = bkkNow.month;
+    if (dateParam) {
+      const parsed = new Date(dateParam);
+      if (!Number.isNaN(parsed.getTime())) {
+        reportYear = parsed.getUTCFullYear();
+        reportMonth = parsed.getUTCMonth();
+      }
+    }
+    const { startDate, endDate } = getUtcMonthBounds(reportYear, reportMonth);
 
     const bookings = await prisma.booking.findMany({
       where: {
@@ -192,7 +211,7 @@ export async function GET(request: Request) {
           lte: endDate,
         },
         status: {
-          in: ['APPROVED', 'COMPLETED', 'approved', 'completed'] 
+          in: ['APPROVED', 'COMPLETED', 'approved', 'completed']
         }
       },
       orderBy: {

@@ -251,6 +251,8 @@ export default function BookingPage() {
             status: 'pending',
         };
 
+        localStorage.removeItem('paymentExpireTime');
+        localStorage.removeItem('paymentExpireBookingKey');
         localStorage.setItem('tempBooking', JSON.stringify(bookingDetails));
         router.push(`/payment?price=${totalPrice}&count=${selectedSlots.length}`);
         
@@ -336,8 +338,8 @@ export default function BookingPage() {
                 <div className={`min-w-[1000px] grid gap-4 px-1 ${displayedCourts.length === 1 ? 'grid-cols-1 max-w-md mx-auto' : 'grid-cols-6'}`}>
                 {displayedCourts.map((court) => {
                     const isClosedMaintenance = court.closures?.some(closure => {
-                        const start = format(new Date(closure.startDate), 'yyyy-MM-dd');
-                        const end = format(new Date(closure.endDate), 'yyyy-MM-dd');
+                        const start = closure.startDate.slice(0, 10);
+                        const end = closure.endDate.slice(0, 10);
                         return selectedDate >= start && selectedDate <= end;
                     });
 

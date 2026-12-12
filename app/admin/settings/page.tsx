@@ -274,7 +274,7 @@ export default function SettingsPage() {
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition"
               />
               <span className="text-[11px] text-slate-400 mt-1 block">
-                เช่น 0640388696 (พิมพ์เฉพาะตัวเลข)
+                เช่น 08xxxxxxxx (พิมพ์เฉพาะตัวเลข)
               </span>
             </div>
 
@@ -289,7 +289,7 @@ export default function SettingsPage() {
                 onChange={(e) =>
                   setPaymentSetting((prev) => ({ ...prev, accountName: e.target.value }))
                 }
-                placeholder="เช่น นายมงคลชัย ต๊อดแก้ว"
+                placeholder="เช่น ชื่อ-นามสกุล เจ้าของบัญชี"
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition"
               />
             </div>

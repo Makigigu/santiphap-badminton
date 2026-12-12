@@ -107,7 +107,9 @@ export default function BookingsPage() {
     date: '',
     courtId: 0,
     status: '',
-    selectedTimes: [] as string[]
+    selectedTimes: [] as string[],
+    customPrice: '0',
+    priceEdited: false
   });
 
   const fetchCourts = useCallback(async () => {
@@ -241,15 +243,18 @@ export default function BookingsPage() {
   // --- Schedule Interactions ---
   const handleGridSlotClick = (courtId: number, timeIndex: number, existingBooking?: Booking) => {
     if (existingBooking) {
-      // Find all slots in the same booking group so admin can manage the entire group directly
+      // Find slots from the same booking batch (within 30s window) so separate bills on the same day aren't merged
+      const targetBucket = Math.floor(new Date(existingBooking.createdAt).getTime() / 30000);
       const sameGroupBookings = scheduleBookings.filter((b) => {
         const bCourtId = b.court?.id ?? b.courtId;
         const targetCourtId = existingBooking.court?.id ?? existingBooking.courtId;
+        const bBucket = Math.floor(new Date(b.createdAt).getTime() / 30000);
         return (
           b.customerName === existingBooking.customerName &&
           b.phoneNumber === existingBooking.phoneNumber &&
           bCourtId === targetCourtId &&
-          b.status.toUpperCase() === existingBooking.status.toUpperCase()
+          b.status.toUpperCase() === existingBooking.status.toUpperCase() &&
+          bBucket === targetBucket
         );
       });
 
@@ -412,10 +417,12 @@ export default function BookingsPage() {
     setEditForm({
       customerName: group.customerName,
       phoneNumber: group.phoneNumber,
-      date: format(new Date(group.date), 'yyyy-MM-dd'),
+      date: group.date.slice(0, 10),
       courtId: group.court.id,
       status: group.status.toUpperCase(),
-      selectedTimes: timesArray
+      selectedTimes: timesArray,
+      customPrice: String(group.totalPrice),
+      priceEdited: false
     });
   };
 
@@ -423,7 +430,7 @@ export default function BookingsPage() {
     if (!editingGroup) return false;
     const pool = editDateBookings.length > 0 ? editDateBookings : bookings;
     return pool.some((b) =>
-      format(new Date(b.date), 'yyyy-MM-dd') === editForm.date &&
+      b.date.slice(0, 10) === editForm.date &&
       (b.court?.id ?? b.courtId) === editForm.courtId &&
       normalizeSlotTime(b.startTime) === slot &&
       !['REJECTED', 'CANCELLED'].includes((b.status || '').toUpperCase()) &&
@@ -434,9 +441,16 @@ export default function BookingsPage() {
   const toggleEditTimeSlot = (slot: string) => {
     setEditForm((prev) => {
       const exists = prev.selectedTimes.includes(slot);
-      return exists
-        ? { ...prev, selectedTimes: prev.selectedTimes.filter((t) => t !== slot) }
-        : { ...prev, selectedTimes: [...prev.selectedTimes, slot].sort() };
+      const nextTimes = exists
+        ? prev.selectedTimes.filter((t) => t !== slot)
+        : [...prev.selectedTimes, slot].sort();
+      const selectedCourt = courts.find((c) => c.id === prev.courtId);
+      const nextDefaultPrice = (selectedCourt?.price || 0) * nextTimes.length;
+      return {
+        ...prev,
+        selectedTimes: nextTimes,
+        customPrice: prev.priceEdited ? prev.customPrice : String(nextDefaultPrice),
+      };
     });
   };
 
@@ -445,45 +459,64 @@ export default function BookingsPage() {
     if (!editForm.customerName.trim()) return alert('กรุณาระบุชื่อลูกค้า');
     if (editForm.selectedTimes.length === 0) return alert('กรุณาเลือกเวลาอย่างน้อย 1 ช่อง หรือกดลบทั้งกลุ่ม');
 
+    const parsedTotal = editForm.customPrice.trim() === ''
+      ? editingGroup.totalPrice
+      : Number(editForm.customPrice);
+
+    if (Number.isNaN(parsedTotal) || parsedTotal < 0) {
+      return alert('กรุณาระบุราคารวมเป็นตัวเลขที่ถูกต้อง');
+    }
+
     const targetStatus = overrideStatus || editForm.status;
     const confirmMsg = overrideStatus === 'APPROVED'
       ? 'ยืนยันรับชำระเงินและอนุมัติรายการนี้?'
-      : `ยืนยันการแก้ไขข้อมูล?\n(จำนวนชั่วโมง: ${editForm.selectedTimes.length} ชม.)`;
+      : `ยืนยันการแก้ไขข้อมูล?\n(จำนวนชั่วโมง: ${editForm.selectedTimes.length} ชม. | ราคารวม: ${parsedTotal.toLocaleString()} บาท)`;
     if (!confirm(confirmMsg)) return;
 
     setIsSavingEdit(true);
     try {
       const originalIds = editingGroup.ids;
       const newTimes = editForm.selectedTimes;
-      const selectedCourt = courts.find((c) => c.id === editForm.courtId);
-      const unitPrice = selectedCourt ? selectedCourt.price : 0;
       const cleanName = editForm.customerName.trim();
       const cleanPhone = editForm.phoneNumber.trim() || '-';
 
-      const promises = [];
+      const preserveExistingPrices =
+        parsedTotal === editingGroup.totalPrice &&
+        newTimes.length === originalIds.length &&
+        editForm.courtId === editingGroup.court.id;
+
+      const baseUnit = Math.floor(parsedTotal / newTimes.length);
+      const remainder = parsedTotal - baseUnit * newTimes.length;
+
+      const promises: Promise<Response>[] = [];
 
       const commonCount = Math.min(originalIds.length, newTimes.length);
       for (let i = 0; i < commonCount; i++) {
+        const slotPrice = baseUnit + (i === 0 ? remainder : 0);
+        const payload: Record<string, unknown> = {
+          id: originalIds[i],
+          customerName: cleanName,
+          phoneNumber: cleanPhone,
+          date: editForm.date,
+          startTime: newTimes[i],
+          courtId: editForm.courtId,
+          status: targetStatus,
+        };
+        if (!preserveExistingPrices) {
+          payload.price = slotPrice;
+        }
         promises.push(
           fetch('/api/bookings', {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              id: originalIds[i],
-              customerName: cleanName,
-              phoneNumber: cleanPhone,
-              date: editForm.date,
-              startTime: newTimes[i],
-              courtId: editForm.courtId,
-              status: targetStatus,
-              price: unitPrice
-            })
+            body: JSON.stringify(payload)
           })
         );
       }
 
       if (newTimes.length > originalIds.length) {
         for (let i = commonCount; i < newTimes.length; i++) {
+          const slotPrice = baseUnit + (i === 0 ? remainder : 0);
           promises.push(
             fetch('/api/bookings', {
               method: 'POST',
@@ -494,7 +527,7 @@ export default function BookingsPage() {
                 date: editForm.date,
                 startTime: newTimes[i],
                 courtId: editForm.courtId,
-                price: unitPrice,
+                price: slotPrice,
                 notify: false,
                 status: targetStatus,
                 slipUrl: editingGroup.slipUrl
@@ -516,7 +549,15 @@ export default function BookingsPage() {
         }
       }
 
-      await Promise.all(promises);
+      const responses = await Promise.all(promises);
+      const failedRes = responses.find((r) => !r.ok);
+      if (failedRes) {
+        const errData = await failedRes.json().catch(() => ({}));
+        alert(errData.error || 'เกิดข้อผิดพลาดในการบันทึกบางรายการ');
+        await refreshAllViews();
+        return;
+      }
+
       alert('บันทึกข้อมูลเรียบร้อย');
       setEditingGroup(null);
       await refreshAllViews();
@@ -575,7 +616,8 @@ export default function BookingsPage() {
         const subGroups: { [key: string]: GroupedBooking } = {};
 
         rawBookings.forEach((b) => {
-          const groupKey = `${b.customerName}-${b.phoneNumber}-${b.court.id}-${b.status}`;
+          const timeBucket = Math.floor(new Date(b.createdAt).getTime() / 30000);
+          const groupKey = `${b.customerName}-${b.phoneNumber}-${b.court.id}-${b.status}-${timeBucket}`;
           if (!subGroups[groupKey]) {
             subGroups[groupKey] = {
               ...b,
@@ -833,10 +875,14 @@ export default function BookingsPage() {
                   </div>
                 </div>
                 <div className="text-right shrink-0">
-                  <label className="text-xs font-bold text-slate-500 uppercase">ราคารวมใหม่</label>
-                  <div className="text-blue-600 font-extrabold text-xl">
-                    {((courts.find((c) => c.id === editForm.courtId)?.price || 0) * editForm.selectedTimes.length).toLocaleString()}.-
-                  </div>
+                  <label className="text-xs font-bold text-slate-500 uppercase block mb-1">ราคารวม (บาท)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={editForm.customPrice}
+                    onChange={(e) => setEditForm({ ...editForm, customPrice: e.target.value, priceEdited: true })}
+                    className="w-28 text-right border border-slate-300 rounded-lg px-2.5 py-1.5 text-lg font-extrabold text-blue-600 bg-white focus:border-blue-500 focus:outline-none"
+                  />
                 </div>
               </div>
 
@@ -897,7 +943,17 @@ export default function BookingsPage() {
                   <label className="text-sm font-bold text-slate-500 mb-1 block">สนาม</label>
                   <select
                     value={editForm.courtId}
-                    onChange={(e) => setEditForm({ ...editForm, courtId: parseInt(e.target.value) })}
+                    onChange={(e) => {
+                      const nextCourtId = parseInt(e.target.value);
+                      const nextCourt = courts.find((c) => c.id === nextCourtId);
+                      setEditForm((prev) => ({
+                        ...prev,
+                        courtId: nextCourtId,
+                        customPrice: prev.priceEdited
+                          ? prev.customPrice
+                          : String((nextCourt?.price || 0) * prev.selectedTimes.length),
+                      }));
+                    }}
                     className="w-full border border-slate-300 rounded-lg p-2 text-slate-700"
                   >
                     {courts.map((c) => (
@@ -1086,8 +1142,8 @@ export default function BookingsPage() {
               <div className={`min-w-[1000px] grid gap-4 ${displayedGridCourts.length === 1 ? 'grid-cols-1 max-w-md mx-auto' : 'grid-cols-6'}`}>
                 {displayedGridCourts.map((court) => {
                   const isClosedMaintenance = court.closures?.some((closure) => {
-                    const start = format(new Date(closure.startDate), 'yyyy-MM-dd');
-                    const end = format(new Date(closure.endDate), 'yyyy-MM-dd');
+                    const start = closure.startDate.slice(0, 10);
+                    const end = closure.endDate.slice(0, 10);
                     return gridDate >= start && gridDate <= end;
                   });
 

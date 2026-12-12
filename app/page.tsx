@@ -43,12 +43,12 @@ export default function Home() {
   const [rules, setRules] = useState<CourtRule[]>(DEFAULT_RULES);
   const [loadingRules, setLoadingRules] = useState(true);
   const [paymentSetting, setPaymentSetting] = useState({
-    promptPayId: process.env.NEXT_PUBLIC_PROMPTPAY_ID || '0640388696',
-    accountName: process.env.NEXT_PUBLIC_PROMPTPAY_NAME || 'นายมงคลชัย ต๊อดแก้ว',
-    bankName: process.env.NEXT_PUBLIC_PROMPTPAY_BANK || 'ธนาคารกรุงไทย',
+    promptPayId: process.env.NEXT_PUBLIC_PROMPTPAY_ID || '',
+    accountName: process.env.NEXT_PUBLIC_PROMPTPAY_NAME || '',
+    bankName: process.env.NEXT_PUBLIC_PROMPTPAY_BANK || '',
   });
   const [contactSetting, setContactSetting] = useState({
-    phoneNumber: '064-038-8696',
+    phoneNumber: '',
     openTime: '08:00 - 22:00 น.',
     lineId: '@SantiphapBad',
     lineUrl: 'https://line.me/R/ti/p/@915avwsq',
@@ -400,9 +400,15 @@ export default function Home() {
                         
                         <p className="text-blue-800 font-bold mb-4 text-lg relative z-10">ช่องทางการชำระเงิน</p>
                         <div className="bg-white p-6 rounded-2xl shadow-sm inline-block w-full max-w-md relative z-10">
-                                <div className="text-slate-500 text-xs font-bold uppercase mb-1">พร้อมเพย์ PromptPay ({paymentSetting.bankName})</div>
-                                <div className="text-2xl font-extrabold text-blue-600 tracking-wider font-mono">{formattedPromptPay}</div>
-                                <div className="text-slate-700 font-medium mt-1">ชื่อบัญชี: {paymentSetting.accountName}</div>
+                                <div className="text-slate-500 text-xs font-bold uppercase mb-1">
+                                  พร้อมเพย์ PromptPay {paymentSetting.bankName ? `(${paymentSetting.bankName})` : ''}
+                                </div>
+                                <div className="text-2xl font-extrabold text-blue-600 tracking-wider font-mono">
+                                  {formattedPromptPay || '-'}
+                                </div>
+                                <div className="text-slate-700 font-medium mt-1">
+                                  ชื่อบัญชี: {paymentSetting.accountName || '-'}
+                                </div>
                         </div>
                     </div>
                 </div>

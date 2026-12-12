@@ -1,10 +1,36 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { sendLineNotification } from '@/lib/line'; // Import ฟังก์ชันส่งไลน์แบบใหม่
+import { sendLineNotification } from '@/lib/line';
+import { isAdminFromCookies } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
 
-// 1. GET: ดึงข้อมูลการจอง (ปรับปรุงความเร็วสูงสุด: ตัด slipUrl ออกหากไม่ใช่แอดมิน, รองรับ dashboard mode และกรองตามวันที่/สถานะ)
+const ALLOWED_STATUSES = new Set([
+  'PENDING',
+  'PAID_VERIFY',
+  'PAY_AT_COURT',
+  'APPROVED',
+  'REJECTED',
+  'CANCELLED',
+  'COMPLETED',
+]);
+
+function getBangkokDateStr(date = new Date()): string {
+  const bkk = new Date(date.getTime() + 7 * 60 * 60 * 1000);
+  return bkk.toISOString().slice(0, 10);
+}
+
+function getUtcDayBounds(dateInput: string | Date) {
+  const dateStr =
+    typeof dateInput === 'string'
+      ? dateInput.slice(0, 10)
+      : dateInput.toISOString().slice(0, 10);
+  const startOfDay = new Date(`${dateStr}T00:00:00.000Z`);
+  const endOfDay = new Date(`${dateStr}T23:59:59.999Z`);
+  return { dateStr, startOfDay, endOfDay };
+}
+
+// 1. GET: ดึงข้อมูลการจอง (บังคับสิทธิ์แอดมินสำหรับข้อมูลสลิป/แดชบอร์ด และซ่อนเบอร์โทรสำหรับหน้าสาธารณะ)
 export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
@@ -13,13 +39,16 @@ export async function GET(request: Request) {
     const includeSlip = searchParams.get('includeSlip') === 'true';
     const forDashboard = searchParams.get('dashboard') === 'true';
 
-    // 1.1 โหมด Dashboard: ดึงเฉพาะวันนี้ (สำหรับผังสนาม/ยอดวันนี้) + รายการที่รอตรวจสลิป (PAID_VERIFY, PENDING)
-    // ตัด slipUrl ออกจากรายการที่ไม่ใช่ PAID_VERIFY/PENDING เพื่อลดขนาด Payload จากหลาย MB เหลือระดับ KB
+    const isAdmin = await isAdminFromCookies();
+
+    if ((includeSlip || forDashboard) && !isAdmin) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    // 1.1 โหมด Dashboard: ดึงเฉพาะวันนี้ (เวลาไทย) + รายการที่รอตรวจสลิป/รอโอน/ล็อกคอร์ท
     if (forDashboard) {
-      const now = new Date();
-      const todayStr = searchParams.get('today') || `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-      const startOfToday = new Date(`${todayStr}T00:00:00.000Z`);
-      const endOfToday = new Date(`${todayStr}T23:59:59.999Z`);
+      const todayStr = searchParams.get('today') || getBangkokDateStr();
+      const { startOfDay: startOfToday, endOfDay: endOfToday } = getUtcDayBounds(todayStr);
 
       const bookings = await prisma.booking.findMany({
         where: {
@@ -51,7 +80,6 @@ export async function GET(request: Request) {
         orderBy: { createdAt: 'desc' },
       });
 
-      // ส่ง slipUrl เฉพาะรายการที่ต้องตรวจสลิป เพื่อความเร็วในการส่งข้อมูลสูงสุด
       const optimized = bookings.map(b => {
         const isPending = b.status === 'PAID_VERIFY' || b.status === 'PENDING';
         return {
@@ -65,8 +93,7 @@ export async function GET(request: Request) {
 
     const where: any = {};
     if (dateParam) {
-      const startOfDay = new Date(`${dateParam}T00:00:00.000Z`);
-      const endOfDay = new Date(`${dateParam}T23:59:59.999Z`);
+      const { startOfDay, endOfDay } = getUtcDayBounds(dateParam);
       where.date = { gte: startOfDay, lte: endOfDay };
     }
 
@@ -74,14 +101,14 @@ export async function GET(request: Request) {
       where.status = statusParam;
     }
 
-    // กรณีทั่วไป (เช่น หน้าจองคอร์ด หรือตรวจสอบสถานะ): ตัด slipUrl ทิ้งเพื่อลดขนาด Payload จากหลาย MB เหลือเพียงไม่กี่ KB
+    // กรณีทั่วไป: ตัด slipUrl ทิ้ง และหากไม่ใช่แอดมินให้ซ่อน phoneNumber เพื่อความปลอดภัย
     if (!includeSlip) {
       const bookings = await prisma.booking.findMany({
         where,
         select: {
           id: true,
           customerName: true,
-          phoneNumber: true,
+          phoneNumber: isAdmin,
           date: true,
           startTime: true,
           status: true,
@@ -102,11 +129,10 @@ export async function GET(request: Request) {
       return NextResponse.json(bookings);
     }
 
-    // กรณี Admin ที่ต้องการดูสลิป (includeSlip=true): ดึงข้อมูลครบถ้วน
-    // หากไม่มีการกรองวันที่ ให้ดึงล่าสุด 100 รายการเพื่อป้องกัน Memory Overload
+    // กรณี Admin ที่ต้องการดูสลิป (includeSlip=true)
     const bookings = await prisma.booking.findMany({
       where,
-      include: { court: true }, 
+      include: { court: true },
       orderBy: { createdAt: 'desc' },
       take: dateParam ? undefined : 150,
     });
@@ -117,26 +143,56 @@ export async function GET(request: Request) {
   }
 }
 
-// 2. PATCH: แก้ไขสถานะ (รองรับทั้งรายการเดี่ยว id และรายการแบบกลุ่ม ids เพื่อความรวดเร็ว)
+// 2. PATCH: แก้ไขข้อมูลและสถานะ (Admin เท่านั้น + ตรวจสอบเวลาชนกัน)
 export async function PATCH(request: Request) {
   try {
+    if (!(await isAdminFromCookies())) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
     const { id, ids, status, date, startTime, courtId, slipUrl, price, customerName, phoneNumber } = await request.json();
-    
-    // ตรวจสอบว่ามี ID หรือ IDs หรือไม่
+
     if (!id && (!Array.isArray(ids) || ids.length === 0)) {
       return NextResponse.json({ error: 'Missing Booking ID or IDs' }, { status: 400 });
-    }    
-    const dataToUpdate: any = {};
-    if (status) dataToUpdate.status = status;
-    if (date) dataToUpdate.date = new Date(date);
-    if (startTime) dataToUpdate.startTime = startTime;
-    if (courtId) dataToUpdate.courtId = parseInt(courtId);
-    if (slipUrl) dataToUpdate.slipUrl = slipUrl;
-    if (price !== undefined) dataToUpdate.price = Number(price);
-    if (customerName !== undefined) dataToUpdate.customerName = customerName;
-    if (phoneNumber !== undefined) dataToUpdate.phoneNumber = phoneNumber;
+    }
 
-    // อัปเดตแบบกลุ่มรวดเดียว (Batch Update) ลดจำนวนรอบการยิง Database
+    if (status && !ALLOWED_STATUSES.has(String(status).toUpperCase())) {
+      return NextResponse.json({ error: 'Invalid booking status' }, { status: 400 });
+    }
+
+    const normalizedStatus = status ? String(status).toUpperCase() : undefined;
+
+    const dataToUpdate: any = {};
+    if (normalizedStatus) dataToUpdate.status = normalizedStatus;
+    if (date) {
+      const parsedDate = new Date(date);
+      if (Number.isNaN(parsedDate.getTime())) {
+        return NextResponse.json({ error: 'Invalid date' }, { status: 400 });
+      }
+      dataToUpdate.date = parsedDate;
+    }
+    if (startTime) dataToUpdate.startTime = String(startTime).trim();
+    if (courtId) dataToUpdate.courtId = parseInt(courtId, 10);
+    if (slipUrl !== undefined) dataToUpdate.slipUrl = slipUrl;
+    if (price !== undefined) {
+      const numPrice = Number(price);
+      if (Number.isNaN(numPrice) || numPrice < 0) {
+        return NextResponse.json({ error: 'Invalid price' }, { status: 400 });
+      }
+      dataToUpdate.price = numPrice;
+    }
+    if (customerName !== undefined) {
+      const cleanName = String(customerName).trim();
+      if (!cleanName) {
+        return NextResponse.json({ error: 'Customer name cannot be empty' }, { status: 400 });
+      }
+      dataToUpdate.customerName = cleanName;
+    }
+    if (phoneNumber !== undefined) {
+      dataToUpdate.phoneNumber = String(phoneNumber).trim() || '-';
+    }
+
+    // อัปเดตแบบกลุ่มรวดเดียว (Batch Update)
     if (Array.isArray(ids) && ids.length > 0) {
       const result = await prisma.booking.updateMany({
         where: { id: { in: ids } },
@@ -145,8 +201,41 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ success: true, count: result.count });
     }
 
+    // อัปเดตรายการเดี่ยวพร้อมตรวจสอบจองซ้อนฝั่ง Server
+    const existing = await prisma.booking.findUnique({ where: { id: String(id) } });
+    if (!existing) {
+      return NextResponse.json({ error: 'Booking not found' }, { status: 404 });
+    }
+
+    const nextCourtId = dataToUpdate.courtId ?? existing.courtId;
+    const nextDate = dataToUpdate.date ?? existing.date;
+    const nextStartTime = dataToUpdate.startTime ?? existing.startTime;
+    const nextStatus = dataToUpdate.status ?? existing.status.toUpperCase();
+
+    if (!['REJECTED', 'CANCELLED'].includes(nextStatus)) {
+      const { startOfDay, endOfDay } = getUtcDayBounds(nextDate);
+      const conflict = await prisma.booking.findFirst({
+        where: {
+          id: { not: String(id) },
+          courtId: nextCourtId,
+          date: { gte: startOfDay, lte: endOfDay },
+          startTime: nextStartTime,
+          status: { notIn: ['rejected', 'cancelled', 'REJECTED', 'CANCELLED'] },
+        },
+        include: { court: true },
+      });
+
+      if (conflict) {
+        const courtName = conflict.court?.name?.replace('COURT', 'สนาม') || `สนาม ${nextCourtId}`;
+        return NextResponse.json(
+          { error: `ไม่สามารถแก้ไขได้: ${courtName} (${nextStartTime}) มีรายการจองอื่นอยู่แล้ว` },
+          { status: 409 }
+        );
+      }
+    }
+
     const updatedBooking = await prisma.booking.update({
-      where: { id: id },
+      where: { id: String(id) },
       data: dataToUpdate,
     });
 
@@ -157,14 +246,34 @@ export async function PATCH(request: Request) {
   }
 }
 
-// 3. POST: สร้างการจองใหม่
+// 3. POST: สร้างการจองใหม่ (ตรวจสิทธิ์แอดมิน, ปิดปรับปรุง และกันจองซ้อนภายใน Transaction)
 export async function POST(request: Request) {
   try {
+    const isAdmin = await isAdminFromCookies();
     const body = await request.json();
-    const { customerName, date, slipUrl } = body;
-    const phoneNumber = body.phoneNumber && String(body.phoneNumber).trim() ? String(body.phoneNumber).trim() : '-';
 
-    // รองรับทั้งแบบส่ง Array ของ slots (Batch จองหลายช่วงเวลาพร้อมกัน) และแบบเดิม (Single slot)
+    const customerName = typeof body.customerName === 'string' ? body.customerName.trim() : '';
+    if (!customerName) {
+      return NextResponse.json({ error: 'กรุณากรอกชื่อลูกค้า' }, { status: 400 });
+    }
+
+    const rawPhone = typeof body.phoneNumber === 'string' ? body.phoneNumber.trim() : '';
+    const phoneDigits = rawPhone.replace(/\D/g, '');
+    if (!isAdmin && phoneDigits.length < 9) {
+      return NextResponse.json({ error: 'กรุณากรอกเบอร์โทรศัพท์ให้ถูกต้อง (อย่างน้อย 9 หลัก)' }, { status: 400 });
+    }
+    const phoneNumber = rawPhone || '-';
+
+    if (!body.date || typeof body.date !== 'string') {
+      return NextResponse.json({ error: 'กรุณาเลือกวันที่จอง' }, { status: 400 });
+    }
+
+    const { dateStr, startOfDay, endOfDay } = getUtcDayBounds(body.date);
+    const parsedBookingDate = new Date(`${dateStr}T00:00:00.000Z`);
+    if (Number.isNaN(parsedBookingDate.getTime())) {
+      return NextResponse.json({ error: 'รูปแบบวันที่ไม่ถูกต้อง' }, { status: 400 });
+    }
+
     type SlotItem = {
       courtId: number | string;
       startTime: string;
@@ -188,73 +297,128 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Missing booking details' }, { status: 400 });
     }
 
-    // 3.1 หาข้อมูลสนามทั้งหมดที่เกี่ยวข้อง
+    // ป้องกันการส่งช่องเวลาซ้ำกันเองใน Request เดียว
+    const uniqueSlotKeys = new Set<string>();
+    for (const slot of items) {
+      const key = `${Number(slot.courtId)}_${String(slot.startTime).trim()}`;
+      if (uniqueSlotKeys.has(key)) {
+        return NextResponse.json({ error: 'มีช่วงเวลาซ้ำกันในรายการที่เลือก' }, { status: 400 });
+      }
+      uniqueSlotKeys.add(key);
+    }
+
+    // 3.1 หาข้อมูลสนามและวันปิดปรับปรุงทั้งหมดที่เกี่ยวข้อง
     const courtIds = Array.from(new Set(items.map(i => Number(i.courtId))));
     const courts = await prisma.court.findMany({
-      where: { id: { in: courtIds } }
+      where: { id: { in: courtIds } },
+      include: { closures: true },
     });
     const courtMap = new Map(courts.map(c => [c.id, c]));
 
     for (const cId of courtIds) {
-      if (!courtMap.has(cId)) {
+      const court = courtMap.get(cId);
+      if (!court) {
         return NextResponse.json({ error: `ไม่พบข้อมูลสนาม ID ${cId}` }, { status: 400 });
+      }
+
+      const isClosedOnDate = court.closures.some(cl => {
+        const start = cl.startDate.toISOString().slice(0, 10);
+        const end = cl.endDate.toISOString().slice(0, 10);
+        return dateStr >= start && dateStr <= end;
+      });
+
+      if (isClosedOnDate) {
+        const courtName = court.name.replace('COURT', 'สนาม');
+        return NextResponse.json(
+          { error: `${courtName} ปิดปรับปรุงในวันที่เลือก ไม่สามารถจองได้` },
+          { status: 409 }
+        );
       }
     }
 
-    // 3.2 ตรวจสอบการจองซ้อนของทุกช่วงเวลาพร้อมกัน
-    const conflictConditions = items.map(slot => ({
-      courtId: Number(slot.courtId),
-      date: new Date(date),
-      startTime: slot.startTime,
-      status: { notIn: ['rejected', 'cancelled', 'REJECTED', 'CANCELLED'] }
-    }));
+    // 3.2 ตรวจสอบสิทธิ์ราคาและสถานะ (ลูกค้าทั่วไปบังคับใช้ราคาจาก DB และสถานะ PENDING เท่านั้น)
+    const normalizedItems = items.map(slot => {
+      const cId = Number(slot.courtId);
+      const court = courtMap.get(cId)!;
+      const requestedStatus = String(slot.status || body.status || 'PENDING').toUpperCase();
+      const safeStatus = isAdmin && ALLOWED_STATUSES.has(requestedStatus) ? requestedStatus : 'PENDING';
+      const safePrice = isAdmin && Number(slot.price) >= 0 ? Number(slot.price) : court.price;
+      const safeSlipUrl = isAdmin ? (slot.slipUrl || body.slipUrl || null) : null;
 
-    const conflictingBooking = await prisma.booking.findFirst({
-      where: {
-        OR: conflictConditions
-      },
-      include: { court: true }
+      return {
+        courtId: cId,
+        startTime: String(slot.startTime).trim(),
+        price: safePrice,
+        status: safeStatus,
+        slipUrl: safeSlipUrl,
+      };
     });
 
-    if (conflictingBooking) {
-      const courtName = conflictingBooking.court?.name?.replace('COURT', 'สนาม') || `สนาม ${conflictingBooking.courtId}`;
-      return NextResponse.json({ 
-        error: `เสียใจด้วย! ${courtName} (${conflictingBooking.startTime}) ถูกจองตัดหน้าไปแล้ว` 
-      }, { status: 409 });
+    // 3.3 ตรวจสอบจองซ้อน + บันทึกลง Database ภายใน Interactive Transaction
+    const txResult = await prisma.$transaction(async (tx) => {
+      const conflictingBooking = await tx.booking.findFirst({
+        where: {
+          date: { gte: startOfDay, lte: endOfDay },
+          status: { notIn: ['rejected', 'cancelled', 'REJECTED', 'CANCELLED'] },
+          OR: normalizedItems.map(slot => ({
+            courtId: slot.courtId,
+            startTime: slot.startTime,
+          })),
+        },
+        include: { court: true },
+      });
+
+      if (conflictingBooking) {
+        return { conflict: conflictingBooking, bookings: null };
+      }
+
+      const created = [];
+      for (const slot of normalizedItems) {
+        const record = await tx.booking.create({
+          data: {
+            customerName,
+            phoneNumber,
+            date: parsedBookingDate,
+            startTime: slot.startTime,
+            price: slot.price,
+            slipUrl: slot.slipUrl,
+            status: slot.status,
+            courtId: slot.courtId,
+          },
+          include: { court: true },
+        });
+        created.push(record);
+      }
+
+      return { conflict: null, bookings: created };
+    });
+
+    if (txResult.conflict || !txResult.bookings) {
+      const conf = txResult.conflict!;
+      const courtName = conf.court?.name?.replace('COURT', 'สนาม') || `สนาม ${conf.courtId}`;
+      return NextResponse.json(
+        { error: `เสียใจด้วย! ${courtName} (${conf.startTime}) ถูกจองตัดหน้าไปแล้ว` },
+        { status: 409 }
+      );
     }
 
-    // 3.3 บันทึกการจองทั้งหมดลง Database (Transaction)
-    const bookingCreates = items.map(slot => 
-      prisma.booking.create({
-        data: {
-          customerName,
-          phoneNumber,
-          date: new Date(date),
-          startTime: slot.startTime,
-          price: Number(slot.price || 0),
-          slipUrl: slot.slipUrl || slipUrl || null,
-          status: slot.status || body.status || 'PENDING',
-          courtId: Number(slot.courtId),
-        },
-        include: { court: true }
-      })
-    );
-
-    const newBookings = await prisma.$transaction(bookingCreates);
+    const newBookings = txResult.bookings;
+    const shouldNotify = !isAdmin || body.notify !== false;
 
     // 3.4 ส่ง LINE Messaging API เพียง 1 ครั้ง รวมทุกรายการ
-    if (body.notify !== false) {
-      const dateForDisplay = date.includes('T') ? date : `${date}T00:00:00`;
+    if (shouldNotify) {
+      const dateForDisplay = `${dateStr}T00:00:00`;
       const formattedDate = new Date(dateForDisplay).toLocaleDateString('th-TH', {
         year: 'numeric', month: 'long', day: 'numeric'
       });
 
-      const totalPrice = items.reduce((sum, item) => sum + Number(item.price || 0), 0);
+      const totalPrice = normalizedItems.reduce((sum, item) => sum + item.price, 0);
+      const primaryStatus = normalizedItems[0]?.status || 'PENDING';
 
       // จัดกลุ่มช่วงเวลาตามสนามเพื่อแสดงผลใน Flex Message
       const courtSlotMap = new Map<string, string[]>();
-      items.forEach(slot => {
-        const c = courtMap.get(Number(slot.courtId));
+      normalizedItems.forEach(slot => {
+        const c = courtMap.get(slot.courtId);
         const courtName = c ? c.name.replace('COURT', 'สนาม') : `สนาม ${slot.courtId}`;
         if (!courtSlotMap.has(courtName)) {
           courtSlotMap.set(courtName, []);
@@ -289,9 +453,9 @@ export async function POST(request: Request) {
           contents: [
             {
               type: "text",
-              text: body.status === 'PAY_AT_COURT'
+              text: primaryStatus === 'PAY_AT_COURT'
                 ? "จองล็อกคอร์ท (จ่ายหน้าสนาม)"
-                : body.status === 'APPROVED'
+                : primaryStatus === 'APPROVED'
                   ? "รายการจองใหม่ (อนุมัติแล้ว)"
                   : "รายการจองใหม่!",
               weight: "bold",
@@ -348,7 +512,7 @@ export async function POST(request: Request) {
                   layout: "baseline",
                   margin: "md",
                   contents: [
-                    { type: "text", text: `ราคารวม (${items.length} รายการ)`, color: "#64748b", size: "sm", flex: 3 },
+                    { type: "text", text: `ราคารวม (${normalizedItems.length} รายการ)`, color: "#64748b", size: "sm", flex: 3 },
                     { type: "text", text: `${totalPrice.toLocaleString()} บาท`, weight: "bold", color: "#2563eb", size: "md", align: "end", flex: 4 }
                   ]
                 }
@@ -375,7 +539,7 @@ export async function POST(request: Request) {
         }
       };
 
-      sendLineNotification(`มีรายการจองใหม่จากคุณ ${customerName} (${items.length} รายการ)`, flexMessage);
+      sendLineNotification(`มีรายการจองใหม่จากคุณ ${customerName} (${normalizedItems.length} รายการ)`, flexMessage);
     }
 
     // ถ้าเรียกแบบเดิม (1 รายการ) ให้ return ตัวแรกเพื่อ backward compatibility
@@ -397,9 +561,12 @@ export async function POST(request: Request) {
   }
 }
 
-// 4. DELETE: ลบรายการจอง (รองรับทั้งเดี่ยว id และกลุ่ม ids)
+// 4. DELETE: ลบรายการจอง (Admin เท่านั้น - รองรับทั้งเดี่ยว id และกลุ่ม ids)
 export async function DELETE(request: Request) {
   try {
+    if (!(await isAdminFromCookies())) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
     const { id, ids, mode } = await request.json();
 
     if (mode === 'ALL') {

@@ -1,7 +1,20 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { isAdminFromCookies, timingSafeStringEqual } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
+
+async function isAuthorizedRequest(request: Request): Promise<boolean> {
+  const cronSecret = process.env.CRON_SECRET?.trim();
+  const authHeader = request.headers.get('authorization');
+  if (cronSecret && authHeader) {
+    const expected = `Bearer ${cronSecret}`;
+    if (timingSafeStringEqual(authHeader, expected)) {
+      return true;
+    }
+  }
+  return isAdminFromCookies();
+}
 
 async function performCleanup() {
   // กำหนดเวลา Deadline คือ 30 นาทีที่แล้ว
@@ -24,8 +37,11 @@ async function performCleanup() {
   };
 }
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
+    if (!(await isAuthorizedRequest(request))) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
     const data = await performCleanup();
     return NextResponse.json(data);
   } catch (error) {
@@ -34,8 +50,11 @@ export async function GET() {
   }
 }
 
-export async function POST() {
+export async function POST(request: Request) {
   try {
+    if (!(await isAuthorizedRequest(request))) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
     const data = await performCleanup();
     return NextResponse.json(data);
   } catch (error) {

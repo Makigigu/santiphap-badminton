@@ -3,7 +3,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { format, getDaysInMonth, startOfMonth, addMonths, setMonth, setYear } from 'date-fns';
 import { th } from 'date-fns/locale';
-import Image from 'next/image'; // เพิ่ม Import Image
 
 type Booking = {
   id: string;
@@ -23,6 +22,10 @@ export default function ReportPage() {
   const [currentDate, setCurrentDate] = useState(new Date());
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [loading, setLoading] = useState(true);
+  const [siteProfile, setSiteProfile] = useState({
+    siteName: 'สนามแบดมินตัน สันติภาพ',
+    logoUrl: '/logo.jpg',
+  });
 
   // ข้อมูลสำหรับ Dropdown
   const months = [
@@ -33,6 +36,20 @@ export default function ReportPage() {
   // สร้างรายการปี (ย้อนหลัง 5 ปี - ล่วงหน้า 5 ปี)
   const currentYear = new Date().getFullYear();
   const years = Array.from({ length: 11 }, (_, i) => currentYear - 5 + i);
+
+  useEffect(() => {
+    fetch('/api/settings/profile')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data) {
+          setSiteProfile({
+            siteName: data.siteName || 'สนามแบดมินตัน สันติภาพ',
+            logoUrl: data.logoUrl || '/logo.jpg',
+          });
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     const fetchRevenue = async () => {
@@ -59,7 +76,7 @@ export default function ReportPage() {
 
     for (let i = 1; i <= daysInMonth; i++) {
         const dateStr = format(new Date(monthStart.getFullYear(), monthStart.getMonth(), i), 'yyyy-MM-dd');
-        const daysBookings = bookings.filter(b => format(new Date(b.date), 'yyyy-MM-dd') === dateStr);
+        const daysBookings = bookings.filter(b => b.date.slice(0, 10) === dateStr);
         const total = daysBookings.reduce((sum, b) => sum + b.price, 0);
 
         if (total > 0) { 
@@ -167,15 +184,14 @@ export default function ReportPage() {
          {/* Header หัวกระดาษ */}
          <div className="flex justify-between items-start mb-8 border-b border-slate-200 pb-6">
             <div className="flex items-center gap-4">
-                <Image 
-                    src="/logo.jpg" 
-                    alt="โลโก้สันติภาพ" 
-                    width={120} 
-                    height={120} 
-                    className="h-20 w-auto object-contain rounded-lg" // ปรับขนาดตามต้องการ
+                <img 
+                    src={siteProfile.logoUrl || "/logo.jpg"} 
+                    alt={siteProfile.siteName} 
+                    className="h-20 w-auto object-contain rounded-lg"
+                    onError={(e) => { (e.target as HTMLImageElement).src = '/logo.jpg'; }}
                 />
                 <div>
-                    <h1 className="text-xl font-extrabold text-slate-800">สนามแบดมินตัน สันติภาพ</h1>
+                    <h1 className="text-xl font-extrabold text-slate-800">{siteProfile.siteName}</h1>
                     <p className="text-xs text-slate-500 mt-1">รายงานรายได้ประจำเดือน (Monthly Revenue Report)</p>
                 </div>
             </div>
@@ -240,16 +256,12 @@ export default function ReportPage() {
          <div className="flex justify-end mb-16 break-inside-avoid">
              <div className="w-1/2">
                  <div className="flex justify-between mb-2 text-sm">
-                     <span className="text-slate-600">เงินสด (Cash):</span>
-                     <span className="font-medium">0.00</span>
+                     <span className="text-slate-600">จำนวนรายการที่อนุมัติ:</span>
+                     <span className="font-medium">{totalBookings} รายการ</span>
                  </div>
                  <div className="flex justify-between mb-2 text-sm">
-                     <span className="text-slate-600">เงินโอน (Transfer):</span>
+                     <span className="text-slate-600">ยอดรายได้รวม (เงินสด + เงินโอน):</span>
                      <span className="font-medium">{grandTotal.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
-                 </div>
-                 <div className="flex justify-between mb-2 text-sm">
-                     <span className="text-slate-600"></span>
-                     <span className="font-medium"></span> 
                  </div>
                  <div className="border-t border-slate-300 mt-2 pt-2 flex justify-between font-bold text-base">
                      <span>รวมสุทธิ:</span>

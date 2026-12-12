@@ -12,19 +12,34 @@ export async function GET(request: Request) {
       return NextResponse.json([]);
     }
 
-    const cleanPhone = phone.replace(/\D/g, '').trim();
-    if (!cleanPhone) {
+    const trimmedPhone = phone.trim();
+    const cleanPhone = trimmedPhone.replace(/\D/g, '');
+
+    // ต้องกรอกเบอร์ครบอย่างน้อย 9 หลัก เพื่อป้องกันการค้นหาด้วยเลขตัวเดียวแล้วได้ข้อมูลผู้อื่นทั้งหมด
+    if (cleanPhone.length < 9) {
       return NextResponse.json([]);
     }
 
-    // ค้นหาด้วยเบอร์โทรที่ตรงกับ Index (ตัด slipUrl ออกเพื่อความเร็วสูงสุดและประหยัดเน็ต)
+    const dashedMobile =
+      cleanPhone.length === 10
+        ? `${cleanPhone.slice(0, 3)}-${cleanPhone.slice(3, 6)}-${cleanPhone.slice(6)}`
+        : null;
+    const dashedLandline =
+      cleanPhone.length === 9
+        ? `${cleanPhone.slice(0, 2)}-${cleanPhone.slice(2, 5)}-${cleanPhone.slice(5)}`
+        : null;
+
+    const phoneVariants = Array.from(
+      new Set(
+        [cleanPhone, trimmedPhone, dashedMobile, dashedLandline].filter(
+          (v): v is string => Boolean(v)
+        )
+      )
+    );
+
     const bookings = await prisma.booking.findMany({
       where: {
-        OR: [
-          { phoneNumber: cleanPhone },
-          { phoneNumber: phone.trim() },
-          { phoneNumber: { startsWith: cleanPhone } }
-        ]
+        OR: phoneVariants.map((p) => ({ phoneNumber: p })),
       },
       select: {
         id: true,
@@ -42,18 +57,18 @@ export async function GET(request: Request) {
             name: true,
             type: true,
             price: true,
-          }
-        }
+          },
+        },
       },
       orderBy: {
         date: 'desc',
       },
       take: 100,
     });
-    
+
     return NextResponse.json(bookings);
   } catch (error) {
-    console.error("Error fetching history:", error);
+    console.error('Error fetching history:', error);
     return NextResponse.json({ error: 'Error fetching history' }, { status: 500 });
   }
 }

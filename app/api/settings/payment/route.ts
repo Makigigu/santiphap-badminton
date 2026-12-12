@@ -4,9 +4,9 @@ import { prisma } from '@/lib/prisma';
 export const dynamic = 'force-dynamic';
 
 const DEFAULT_PAYMENT = {
-  promptPayId: process.env.NEXT_PUBLIC_PROMPTPAY_ID || '0640388696',
-  accountName: process.env.NEXT_PUBLIC_PROMPTPAY_NAME || 'นายมงคลชัย ต๊อดแก้ว',
-  bankName: process.env.NEXT_PUBLIC_PROMPTPAY_BANK || 'ธนาคารกรุงไทย',
+  promptPayId: process.env.NEXT_PUBLIC_PROMPTPAY_ID || '0000000000',
+  accountName: process.env.NEXT_PUBLIC_PROMPTPAY_NAME || 'กรุณาตั้งค่าชื่อบัญชีรับเงิน',
+  bankName: process.env.NEXT_PUBLIC_PROMPTPAY_BANK || 'กรุณาตั้งค่าธนาคาร',
 };
 
 // 1. GET: ดึงข้อมูลการตั้งค่าบัญชีรับเงิน (PromptPay)

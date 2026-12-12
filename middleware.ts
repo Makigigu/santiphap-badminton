@@ -1,12 +1,13 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
+import { ADMIN_COOKIE_NAME, verifyAdminToken } from '@/lib/auth';
 
-export function middleware(req: NextRequest) {
-  const { pathname } = req.nextUrl;
-  const token = req.cookies.get('admin_token');
-  const isAdmin = token && token.value === 'true';
+export async function middleware(req: NextRequest) {
+  const { pathname, searchParams } = req.nextUrl;
+  const token = req.cookies.get(ADMIN_COOKIE_NAME)?.value;
+  const isAdmin = await verifyAdminToken(token);
 
-  // 1. ตรวจสอบเมื่อเข้าหน้าเพจ /admin
+  // 1. ป้องกันหน้าเพจ /admin ทั้งหมด
   if (pathname.startsWith('/admin')) {
     if (isAdmin) {
       return NextResponse.next();
@@ -15,18 +16,33 @@ export function middleware(req: NextRequest) {
   }
 
   // 2. ป้องกัน API ฝั่งหลังบ้าน (Admin Operations Guard)
-  const method = req.method;
+  const method = req.method.toUpperCase();
+
+  // /api/cron/cleanup ใช้ CRON_SECRET หรือ Admin session ตรวจสอบภายใน route
+  if (pathname === '/api/cron/cleanup') {
+    return NextResponse.next();
+  }
+
+  // /api/bookings/payment เป็น endpoint สำหรับลูกค้าส่งสลิปหรือยกเลิกคิว PENDING ของตนเอง
+  if (pathname === '/api/bookings/payment') {
+    return NextResponse.next();
+  }
+
+  const isSensitiveBookingGet =
+    pathname === '/api/bookings' &&
+    method === 'GET' &&
+    (searchParams.get('includeSlip') === 'true' || searchParams.get('dashboard') === 'true');
 
   if (
     pathname.startsWith('/api/revenue') ||
     pathname.startsWith('/api/upload') ||
+    pathname.startsWith('/api/bookings/cleanup') ||
+    isSensitiveBookingGet ||
     (pathname.startsWith('/api/settings') && method !== 'GET') ||
     (pathname.startsWith('/api/courts') && method !== 'GET') ||
     (pathname.startsWith('/api/rules') && method !== 'GET') ||
     (pathname.startsWith('/api/closures') && method !== 'GET') ||
-    (pathname.startsWith('/api/bookings') &&
-      (method === 'PATCH' || method === 'DELETE') &&
-      !pathname.includes('/cleanup'))
+    (pathname === '/api/bookings' && (method === 'PATCH' || method === 'DELETE'))
   ) {
     if (!isAdmin) {
       return NextResponse.json(

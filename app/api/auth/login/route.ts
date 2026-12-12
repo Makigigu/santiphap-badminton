@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { ADMIN_COOKIE_NAME, createAdminToken, timingSafeStringEqual } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,11 +18,16 @@ export async function POST(request: Request) {
     const cleanUsername = String(username).trim();
     const cleanPassword = String(password).trim();
 
-    // 1. ตรวจสอบกับ Environment Variables ก่อน
-    const envUser = process.env.ADMIN_USER || 'admin';
-    const envPass = process.env.ADMIN_PASSWORD || '1234';
+    // 1. ตรวจสอบกับ Environment Variables (เฉพาะเมื่อกำหนดค่าไว้ครบถ้วน)
+    const envUser = process.env.ADMIN_USER?.trim();
+    const envPass = process.env.ADMIN_PASSWORD?.trim();
 
-    let isAuthenticated = cleanUsername === envUser && cleanPassword === envPass;
+    let isAuthenticated = Boolean(
+      envUser &&
+      envPass &&
+      timingSafeStringEqual(cleanUsername, envUser) &&
+      timingSafeStringEqual(cleanPassword, envPass)
+    );
 
     // 2. ถ้ายังไม่ผ่าน ให้ตรวจสอบกับฐานข้อมูลตาราง Admin
     if (!isAuthenticated) {
@@ -29,7 +35,7 @@ export async function POST(request: Request) {
         where: { username: cleanUsername },
       });
 
-      if (adminRecord && adminRecord.password === cleanPassword) {
+      if (adminRecord && timingSafeStringEqual(adminRecord.password, cleanPassword)) {
         isAuthenticated = true;
       }
     }
@@ -41,18 +47,20 @@ export async function POST(request: Request) {
       );
     }
 
-    // สร้าง Response พร้อมตั้ง Cookie
+    const token = await createAdminToken();
+
+    // สร้าง Response พร้อมตั้ง Cookie แบบ HttpOnly และเซ็นกำกับด้วย HMAC
     const response = NextResponse.json({
       success: true,
       message: 'เข้าสู่ระบบสำเร็จ',
     });
 
     response.cookies.set({
-      name: 'admin_token',
-      value: 'true',
+      name: ADMIN_COOKIE_NAME,
+      value: token,
       path: '/',
       maxAge: 86400, // 1 วัน
-      httpOnly: false, // เพื่อให้หน้าบ้านอ่านสถานะได้
+      httpOnly: true,
       sameSite: 'lax',
       secure: process.env.NODE_ENV === 'production',
     });

@@ -301,6 +301,8 @@ export default function HistoryPage() {
                                              courtName: group.courtName, // ส่งชื่อสนามไป
                                              time: group.timeSlots.sort().join(', ') // ส่งเวลาทั้งหมดไป
                                          };
+                                         localStorage.removeItem('paymentExpireTime');
+                                         localStorage.removeItem('paymentExpireBookingKey');
                                          localStorage.setItem('tempBooking', JSON.stringify(temp));
                                      }} className="text-xs bg-blue-600 text-white px-4 py-2 rounded-lg font-bold hover:bg-blue-700 transition shadow-sm animate-bounce flex items-center gap-1">
                                         👉 ชำระเงิน ({group.totalPrice}.-)

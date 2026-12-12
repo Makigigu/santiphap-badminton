@@ -177,10 +177,10 @@ export default function DashboardPage() {
       const groups: { [key: string]: GroupedBooking } = {};
 
       rawPending.forEach(b => {
-          // สร้าง Key การจัดกลุ่ม: "ชื่อลูกค้า-เบอร์-วันที่-สถานะ"
-          // ถ้าข้อมูลตรงกันหมด จะถือว่าเป็นกลุ่มเดียวกัน
-          const dateStr = format(new Date(b.date), 'yyyy-MM-dd');
-          const groupKey = `${b.customerName}-${b.phoneNumber}-${dateStr}-${b.status}`;
+          // สร้าง Key การจัดกลุ่ม: "ชื่อลูกค้า-เบอร์-วันที่-สถานะ-รอบเวลาที่กดจอง"
+          const dateStr = b.date.slice(0, 10);
+          const timeBucket = Math.floor(new Date(b.createdAt).getTime() / 30000);
+          const groupKey = `${b.customerName}-${b.phoneNumber}-${dateStr}-${b.status}-${timeBucket}`;
 
           if (!groups[groupKey]) {
               // ถ้ายังไม่มีกลุ่มนี้ ให้สร้างใหม่
@@ -214,21 +214,21 @@ export default function DashboardPage() {
   
   // คำนวณรายได้วันนี้
   const todayIncome = bookings
-    .filter(b => (b.status === 'APPROVED' || b.status === 'COMPLETED') && format(new Date(b.date), 'yyyy-MM-dd') === todayStr)
+    .filter(b => (b.status === 'APPROVED' || b.status === 'COMPLETED') && b.date.slice(0, 10) === todayStr)
     .reduce((a, b) => a + b.price, 0);
 
   // Logic เช็คสถานะสนาม (Real-time)
   const getSlotStatus = (court: Court, timeStart: string) => {
       const isClosedToday = court.closures?.some(closure => {
-          const start = format(new Date(closure.startDate), 'yyyy-MM-dd');
-          const end = format(new Date(closure.endDate), 'yyyy-MM-dd');
+          const start = closure.startDate.slice(0, 10);
+          const end = closure.endDate.slice(0, 10);
           return todayStr >= start && todayStr <= end;
       });
 
       if (isClosedToday) return 'maintenance';
 
       const booking = bookings.find(b => 
-          format(new Date(b.date), 'yyyy-MM-dd') === todayStr && 
+          b.date.slice(0, 10) === todayStr && 
           b.court.name === court.name &&
           b.startTime.includes(timeStart) && 
           b.status !== 'rejected' && b.status !== 'REJECTED' &&

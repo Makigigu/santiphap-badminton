@@ -70,7 +70,7 @@ model CourtRule {
 
 model PaymentSetting {
   id          Int      @id @default(1)
-  promptPayId String   @default("0640388696")
+  promptPayId String   @default("")
   accountName String   @default("")
   bankName    String   @default("")
   updatedAt   DateTime @updatedAt
@@ -78,7 +78,7 @@ model PaymentSetting {
 
 model ContactSetting {
   id           Int      @id @default(1)
-  phoneNumber  String   @default("064-038-8696")
+  phoneNumber  String   @default("")
   openTime     String   @default("")
   lineId       String   @default("@SantiphapBad")
   lineUrl      String   @default("https://line.me/R/ti/p/@915avwsq")

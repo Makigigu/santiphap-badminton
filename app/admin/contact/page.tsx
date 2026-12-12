@@ -147,7 +147,7 @@ export default function ContactSettingsPage() {
                 required
                 value={form.phoneNumber}
                 onChange={(e) => setForm({ ...form, phoneNumber: e.target.value })}
-                placeholder="เช่น 064-038-8696"
+                placeholder="เช่น 08x-xxx-xxxx"
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-pink-500/20 focus:border-pink-500 transition"
               />
             </div>
